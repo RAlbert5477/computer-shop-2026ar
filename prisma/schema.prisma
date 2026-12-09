@@ -1,0 +1,203 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// Cztery stabilne kategorie: cpu, gpu, ram, disk (kod = wartość ProductType z Lab 06/07).
+model Category {
+  id       Int       @id @default(autoincrement())
+  code     String    @unique @db.VarChar(10)
+  name     String
+  products Product[]
+
+  @@map("Category")
+}
+
+model Product {
+  // Celowo BEZ @default(autoincrement()) — identyfikatory są zachowywane z JSON (Lab 06),
+  // seed importuje jawne ID; patrz README co do sekwencji, gdyby ktoś zmienił tę decyzję.
+  id          Int      @id
+  code        String   @unique @db.VarChar(10)
+  name        String
+  // Klucz sortowania wyliczany wspólną funkcją z Lab 06 (computeNameSortKey) —
+  // porównania bajtowe UTF-8 wymuszone przez COLLATE "C" ustawiane w migracji SQL.
+  nameSortKey String   @db.Text
+  description String
+  // Cena w groszach, stan w sztukach — obie wartości nieujemne (CHECK w migracji SQL).
+  price       Int
+  amount      Int
+  // Oryginalna data UTC z dokładnością milisekundową.
+  date        DateTime @db.Timestamptz(3)
+  image       String
+
+  categoryId Int
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  cartItems  CartItem[]
+  orderItems OrderItem[]
+
+  // Rozszerzenie "Indeksy i zapytania": indeks złożony wspiera zarówno filtr
+  // samej kategorii (categoryId jako lewy prefiks), jak i kategoria+dostępność
+  // razem — patrz README, sekcja "Indeksy i zapytania (EXPLAIN)" co do
+  // uzasadnienia i wyniku porównania przed/po.
+  @@index([categoryId, amount], map: "Product_categoryId_amount_idx")
+  @@map("Product")
+}
+
+// --- Rozszerzenia Lab 08 (rozdział 10) ---------------------------------
+
+// Pola zgodne z Better Auth (ustalone już w Lab 08, rozszerzenie "Model
+// koszyka" — stąd zero konfliktu typów przy integracji w Lab 09).
+model User {
+  id            String   @id
+  name          String
+  email         String   @unique
+  emailVerified Boolean  @default(false)
+  image         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  cart     Cart?
+  orders   Order[]
+  sessions Session[]
+  accounts Account[]
+
+  @@map("User")
+}
+
+// --- Modele Better Auth (Lab 09) ----------------------------------------
+// Nazwy modeli/pól odpowiadają domyślnemu schematowi Better Auth dla
+// adaptera Prisma (prisma.user/session/account/verification — Prisma Client
+// mapuje property na podstawie NAZWY MODELU, nie @@map, więc @@map zmienia
+// tylko fizyczną nazwę tabeli w Postgresie).
+
+model Session {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@map("Session")
+}
+
+model Account {
+  id                    String    @id @default(cuid())
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId             String
+  providerId            String
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  // Jedno konto danego dostawcy (GitHub) nie może być powiązane z dwoma
+  // różnymi kontami User w naszej bazie.
+  @@unique([providerId, accountId])
+  @@index([userId])
+  @@map("Account")
+}
+
+model Verification {
+  id         String    @id @default(cuid())
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime? @default(now())
+  updatedAt  DateTime? @updatedAt
+
+  @@index([identifier])
+  @@map("Verification")
+}
+
+model Cart {
+  id     Int    @id @default(autoincrement())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  items CartItem[]
+
+  @@map("Cart")
+}
+
+model CartItem {
+  id        Int @id @default(autoincrement())
+  cartId    Int
+  productId Int
+  // CHECK (quantity BETWEEN 1 AND 99) dopisany ręcznie w migracji SQL —
+  // Prisma 7 nie deklaruje CHECK bezpośrednio w schemacie.
+  quantity  Int
+
+  cart    Cart    @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  // Para cartId/productId nie może się powtarzać — jeden wiersz na produkt w koszyku.
+  @@unique([cartId, productId])
+  @@index([productId])
+  @@map("CartItem")
+}
+
+enum OrderStatus {
+  pending
+  paid
+  shipped
+  completed
+  cancelled
+}
+
+model Order {
+  id     Int         @id @default(autoincrement())
+  number String      @unique
+  status OrderStatus @default(pending)
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime    @default(now())
+  items     OrderItem[]
+
+  @@index([userId])
+  @@map("Order")
+}
+
+model OrderItem {
+  id      Int   @id @default(autoincrement())
+  orderId Int
+  order   Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  // Opcjonalna relacja z SetNull: usunięcie produktu NIE usuwa historii
+  // zamówień — productId staje się null, ale pełny snapshot (poniżej)
+  // pozostaje nienaruszony.
+  productId Int?
+  product   Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  // Snapshot danych produktu z chwili zakupu — niezależny od późniejszych
+  // zmian w katalogu (patrz scripts/demo-order-price-snapshot.ts).
+  productName String
+  productCode String
+
+  // Ilość dodatnia, cena jednostkowa nieujemna, suma = ilość * cena
+  // jednostkowa — wszystkie trzy jako CHECK w migracji SQL.
+  quantity   Int
+  unitPrice  Int // grosze, cena z chwili zakupu
+  lineTotal  Int // grosze, quantity * unitPrice
+
+  @@index([orderId])
+  @@index([productId])
+  @@map("OrderItem")
+}
