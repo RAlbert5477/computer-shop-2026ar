@@ -24,6 +24,7 @@ jobs:
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
+      # odrebna baza CI (kontener tworzony od zera przy kazdym uruchomieniu), nigdy Production
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/shop_ci
       DATABASE_URL_TEST: postgresql://postgres:postgres@localhost:5432/shop_test
       BETTER_AUTH_URL: http://localhost:3000
@@ -56,7 +57,7 @@ jobs:
       - run: npm run build
 
   deploy:
-    needs: ci
+    needs: ci                       # zaleznosc publikacji od testow
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
