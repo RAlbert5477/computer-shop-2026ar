@@ -183,9 +183,12 @@ describe.skipIf(!looksLikeTestDb)("PrismaProductRepository (integracja)", () => 
   });
 
   it("awaria bazy odrzuca Promise zamiast zwracać null/[] (klient rozłączony)", async () => {
-    const adapter = new PrismaPg({ connectionString: testUrl! });
-    const brokenClient = new PrismaClient({ adapter });
-    await brokenClient.$disconnect();
+    const brokenAdapter = new PrismaPg({
+      connectionString: "postgresql://nouser:nopass@127.0.0.1:1/nodb",
+      connectionTimeoutMillis: 2000,
+    });
+    const brokenClient = new PrismaClient({ adapter: brokenAdapter });
     await expect(brokenClient.product.findMany()).rejects.toThrow();
+    await brokenClient.$disconnect().catch(() => {});
   });
 });

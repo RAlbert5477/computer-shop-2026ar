@@ -1,3 +1,15 @@
+name: CI/CD
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
   ci:
     runs-on: ubuntu-latest
     services:
@@ -12,6 +24,7 @@
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
+      # odrebna baza CI (kontener tworzony od zera przy kazdym uruchomieniu), nigdy Production
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/shop_ci
       DATABASE_URL_TEST: postgresql://postgres:postgres@localhost:5432/shop_test
       BETTER_AUTH_URL: http://localhost:3000
@@ -26,19 +39,40 @@
           cache: npm
       - run: npm ci
       - run: npx --no-install prisma generate
-      - name: Utwórz bazę testową
+      - name: Utworz baze testowa
         run: PGPASSWORD=postgres psql -h localhost -U postgres -c 'CREATE DATABASE shop_test'
       - name: Migracje i seed (baza CI)
         run: |
           npx --no-install prisma migrate deploy
           npx --no-install prisma db seed
-      - name: Migracje i seed (baza testów integracyjnych)
+      - name: Migracje i seed (baza testow integracyjnych)
         run: |
           DATABASE_URL="$DATABASE_URL_TEST" npx --no-install prisma migrate deploy
           DATABASE_URL="$DATABASE_URL_TEST" npx --no-install prisma db seed
       - run: npm run lint
       - name: Testy
         run: npx vitest run --reporter=default --reporter=json --outputFile=vitest-report.json
-      - name: Testy nie mogą być pominięte
+      - name: Testy nie moga byc pominiete
         run: jq -e '.numTotalTests > 0 and .numPendingTests == 0 and .numFailedTests == 0' vitest-report.json
       - run: npm run build
+
+  deploy:
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx --no-install vercel pull --yes --environment=production --token=$VERCEL_TOKEN
+      - run: npx --no-install vercel build --prod --token=$VERCEL_TOKEN
+      - run: npx --no-install vercel deploy --prebuilt --prod --token=$VERCEL_TOKEN
+      - run: echo "Wdrozony SHA ${{ github.sha }}"
