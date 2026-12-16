@@ -24,8 +24,8 @@ jobs:
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      # odrębna baza CI (kontener tworzony od zera przy każdym uruchomieniu), nigdy Production
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/shop_ci
+      DATABASE_URL_TEST: postgresql://postgres:postgres@localhost:5432/shop_test
       BETTER_AUTH_URL: http://localhost:3000
       BETTER_AUTH_SECRET: ci-only-secret-0123456789abcdef0123456789
       GITHUB_CLIENT_ID: ci-dummy
@@ -38,14 +38,25 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx --no-install prisma generate
-      - run: npx --no-install prisma migrate deploy
-      - run: npx --no-install prisma db seed
+      - name: Utworz baze testowa
+        run: PGPASSWORD=postgres psql -h localhost -U postgres -c 'CREATE DATABASE shop_test'
+      - name: Migracje i seed (baza CI)
+        run: |
+          npx --no-install prisma migrate deploy
+          npx --no-install prisma db seed
+      - name: Migracje i seed (baza testow integracyjnych)
+        run: |
+          DATABASE_URL="$DATABASE_URL_TEST" npx --no-install prisma migrate deploy
+          DATABASE_URL="$DATABASE_URL_TEST" npx --no-install prisma db seed
       - run: npm run lint
-      - run: npm run test
+      - name: Testy
+        run: npx vitest run --reporter=default --reporter=json --outputFile=vitest-report.json
+      - name: Testy nie moga byc pominiete
+        run: jq -e '.numTotalTests > 0 and .numPendingTests == 0 and .numFailedTests == 0' vitest-report.json
       - run: npm run build
 
   deploy:
-    needs: ci                       # <- tu jest zależność publikacji od testów
+    needs: ci
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
@@ -63,4 +74,4 @@ jobs:
       - run: npx --no-install vercel pull --yes --environment=production --token=$VERCEL_TOKEN
       - run: npx --no-install vercel build --prod --token=$VERCEL_TOKEN
       - run: npx --no-install vercel deploy --prebuilt --prod --token=$VERCEL_TOKEN
-      - run: echo "Wdrożony SHA ${{ github.sha }}"
+      - run: echo "Wdrozony SHA ${{ github.sha }}"
