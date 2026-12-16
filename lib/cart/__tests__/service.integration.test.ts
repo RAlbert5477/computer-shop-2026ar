@@ -52,7 +52,7 @@ describe.skipIf(!looksLikeTestDb)("koszyk — warstwa danych (integracja)", () =
         update: { amount },
         create: {
           id,
-          code: `CARTFIX${id}`.slice(0, 10),
+          code: `CF${id}`,
           name: `Produkt testowy koszyka ${id}`,
           nameSortKey: computeNameSortKey(`Produkt testowy koszyka ${id}`),
           description: "Rekord testowy — bezpieczny do usunięcia.",
