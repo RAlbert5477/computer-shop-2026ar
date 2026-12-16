@@ -25,3 +25,6 @@ next-env.d.ts
 
 # prisma (wygenerowany klient — odtwarzany przez `npm run prisma:generate`)
 /lib/generated/
+
+.vercel
+.env*
